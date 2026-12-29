@@ -10,9 +10,9 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "demo": "node src/cli.ts demo",
-    "audit": "node src/cli.ts audit .",
-    "test": "node --test test/",
+    "demo": "node --disable-warning=ExperimentalWarning src/cli.ts demo",
+    "audit": "node --disable-warning=ExperimentalWarning src/cli.ts audit .",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "files": [

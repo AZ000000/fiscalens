@@ -4,21 +4,24 @@ Find LLM cost waste. Prove the savings. Keep answer quality.
 
 `fiscalens` audits LLM spend across logs and code, replays multi-day traffic offline to price
 counterfactual policies, benchmarks candidate changes on business cases, and only reports a saving
-once the evidence tier behind it is satisfied. It runs locally, reads numeric telemetry only, and
-never calls a model for the audit, replay or CI paths.
+once the evidence tier behind it is satisfied. It is a local Node.js CLI (Node 22.18+), has no
+backend, no database and no telemetry, reads numeric traces only, and never calls a model for the
+audit, replay or CI paths.
 
 The pipeline follows the four documented stages: **Diagnose → Verify → Ship PR-by-PR → Prove in prod.**
 
 ## Quick start
 
+Requires Node.js 22.18+ (Node 24 runs the TypeScript sources directly via type stripping).
+
 ```bash
-python3 -m fiscalens demo          # synthetic 14-day workload, full pipeline, HTML report
-python3 -m fiscalens audit . --traces traces.jsonl --replay --bench bench.json
-python3 -m fiscalens rules         # list built-in rules
+npm run demo          # synthetic 14-day workload, full pipeline, HTML report
+node src/cli.ts audit . --traces traces.jsonl --replay --bench bench.json
+node src/cli.ts rules # list built-in rules
 ```
 
-No dependencies beyond the Python 3.10+ standard library. `pip install -e .` adds the `fiscalens`
-console script.
+`npm install` is only needed for typechecking (`npm run typecheck`); there are no runtime
+dependencies.
 
 The demo writes fixtures and reports under `.fiscalens/` (git-ignored):
 
@@ -64,7 +67,8 @@ Each finding carries an accounting basis:
 
 Other rules that keep the numbers defensible:
 
-- Duplicate telemetry (`provider_request_id` + iteration) is removed before anything is counted.
+- Money is integer micro-USD end to end, so rounding never leaks into a total.
+- Duplicate telemetry (`providerRequestId` + iteration) is removed before anything is counted.
 - Fixed-quota subscription calls are counted but not billed.
 - Unpriced models are reported as unattributed instead of being priced by guesswork.
 - Replay marks `MODEL_MISMATCH` when its simulated baseline drifts more than 15% from the real bill.
@@ -113,18 +117,21 @@ Rows that carry `tool_name` are ingested as tool events (`entered_model_tokens`,
 ## Layout
 
 ```
-fiscalens/
-  traces.py     CSV/JSONL ingestion and alias normalization
-  pricing.py    price catalog matching, cache/cliff buckets, micro-USD
-  ledger.py     dedupe, per-feature/per-model spend, outlier runs, steady state
-  rules.py      detectors, risk tiers, evidence basis, ranking
-  replay.py     chronological cache simulation and policy verdicts
-  bench.py      assertion runner, critical veto, budget cap
-  compare.py    post-deploy windows and mix adjustment
-  check.py      static diff guard
-  report.py     A4 HTML, Markdown, terminal
-  demo.py       synthetic workload and fixtures
-  cli.py        command line
+src/
+  traces.ts     CSV/JSONL ingestion and alias normalization
+  pricing.ts    price catalog matching, cache/cliff buckets, micro-USD
+  ledger.ts     dedupe, per-feature/per-model spend, outlier runs, steady state
+  rules.ts      detectors, risk tiers, evidence basis, ranking
+  replay.ts     chronological cache simulation and policy verdicts
+  bench.ts      assertion runner, critical veto, budget cap
+  compare.ts    post-deploy windows and mix adjustment
+  check.ts      static diff guard
+  report.ts     A4 HTML, Markdown, terminal
+  demo.ts       synthetic workload and fixtures
+  cli.ts        command line
+examples/
+  bench-adapter.ts   deterministic stand-in adapter for `fiscalens bench`
+test/                  node:test suites
 ```
 
 ## Scope and limits
@@ -134,11 +141,11 @@ fiscalens/
   which is why `budgetUsd` is enforced per run.
 - The report is A4 HTML; print to PDF from any browser (no headless PDF dependency is bundled).
 - 14 rules are implemented from the documented 84-rule catalog; adding one is a function in
-  `rules.py` plus a row in `fiscalens rules`.
+  `rules.ts` plus a row in `fiscalens rules`.
 - Logs must report uncached input and cache buckets separately; inclusive-input providers are
   handled at pricing time but prefix-size metrics assume the canonical shape.
 
-Public price catalog (`fiscalens/data/prices.json`) is adapted from the Apache-2.0 licensed
+Public price catalog (`src/data/prices.json`) is adapted from the Apache-2.0 licensed
 [trimto](https://github.com/polebug/trimto) catalog. Everything else here is original.
 
 ## License
