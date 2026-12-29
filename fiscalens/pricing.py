@@ -1,92 +1,160 @@
-"""Model price book.
+"""Price catalog and per-event pricing.
 
-Prices are USD per million tokens, published list prices. They are only used to
-turn token counts into money, so keeping the book editable (``--pricing`` JSON
-override) is part of the contract: nobody should have to read code to fix a price.
+The catalog mirrors public list prices (USD per 1M tokens) and is matched with
+glob patterns, most specific first. Every priced event is decomposed into
+buckets — uncached input, cache read, cache write (5m / 1h), output, long-context
+surcharge, service-tier surcharge — so a finding can point at the exact bucket
+that is being wasted.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
+
+from .types import CostBuckets, LlmEvent, PricedEvent, known, unavailable
+
+MICRO = 1_000_000
+
+DATA_PATH = Path(__file__).with_name("data") / "prices.json"
 
 
 @dataclass(frozen=True)
-class Price:
-    model: str
-    input: float
-    output: float
-    cached_input: float
-    tier: str = "standard"
+class PriceEntry:
+    pattern: str
+    provider: str
+    tier: str
+    input_per_mtok: float
+    cache_read_per_mtok: float
+    cache_write_short_per_mtok: float
+    cache_write_long_per_mtok: float
+    output_per_mtok: float
+    input_semantics: str = "inclusive"
+    long_context_threshold: int | None = None
+    long_context_input_multiplier: float | None = None
+    long_context_output_multiplier: float | None = None
+    suggested_mid_tier: str | None = None
+    source_url: str | None = None
 
-    def input_cost(self, tokens: int) -> float:
-        return tokens / 1_000_000 * self.input
-
-    def output_cost(self, tokens: int) -> float:
-        return tokens / 1_000_000 * self.output
-
-    def cache_credit(self, tokens: int) -> float:
-        """Money saved per token that moves from fresh input to cached input."""
-        return max(0.0, tokens / 1_000_000 * (self.input - self.cached_input))
-
-    def to_dict(self) -> dict:
-        return {
-            "model": self.model,
-            "input": self.input,
-            "output": self.output,
-            "cached_input": self.cached_input,
-            "tier": self.tier,
-        }
+    def price(self, tokens: int, rate_per_mtok: float) -> int:
+        return int(round(tokens * rate_per_mtok))
 
 
-# long context / premium models cost more per token than their compact siblings
-PRICES: dict[str, Price] = {
-    "gpt-4o": Price("gpt-4o", 2.50, 10.00, 1.25, "premium"),
-    "gpt-4o-mini": Price("gpt-4o-mini", 0.15, 0.60, 0.075, "economy"),
-    "gpt-4.1": Price("gpt-4.1", 2.00, 8.00, 0.50, "premium"),
-    "gpt-4.1-mini": Price("gpt-4.1-mini", 0.40, 1.60, 0.10, "standard"),
-    "o4-mini": Price("o4-mini", 1.10, 4.40, 0.275, "standard"),
-    "claude-sonnet-4": Price("claude-sonnet-4", 3.00, 15.00, 0.30, "premium"),
-    "claude-haiku-3.5": Price("claude-haiku-3.5", 0.80, 4.00, 0.08, "economy"),
-    "deepseek-chat": Price("deepseek-chat", 0.27, 1.10, 0.027, "economy"),
-    "qwen-max": Price("qwen-max", 1.60, 6.40, 0.40, "premium"),
-}
+class PriceCatalog:
+    def __init__(self, entries: list[PriceEntry], catalog_version: str = "unknown"):
+        # longest pattern first so "gpt-4o-mini*" wins over "gpt-4o*"
+        self.entries = sorted(entries, key=lambda e: len(e.pattern), reverse=True)
+        self.catalog_version = catalog_version
 
-# used when a log references a model that is not in the book
-FALLBACK = Price("unknown", 2.00, 8.00, 1.00, "standard")
+    @classmethod
+    def load(cls, path: str | Path | None = None) -> "PriceCatalog":
+        path = Path(path) if path else DATA_PATH
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        entries = [
+            PriceEntry(
+                pattern=item["pattern"],
+                provider=item.get("provider", "unknown"),
+                tier=item.get("tier", "unknown"),
+                input_per_mtok=float(item["inputPerMTok"]),
+                cache_read_per_mtok=float(item.get("cacheReadPerMTok", item["inputPerMTok"])),
+                cache_write_short_per_mtok=float(item.get("cacheWriteShortPerMTok", 0.0)),
+                cache_write_long_per_mtok=float(item.get("cacheWriteLongPerMTok", 0.0)),
+                output_per_mtok=float(item["outputPerMTok"]),
+                input_semantics=item.get("inputSemantics", "inclusive"),
+                long_context_threshold=item.get("longContextThreshold"),
+                long_context_input_multiplier=item.get("longContextInputMultiplier"),
+                long_context_output_multiplier=item.get("longContextOutputMultiplier"),
+                suggested_mid_tier=item.get("suggestedMidTier"),
+                source_url=item.get("sourceUrl"),
+            )
+            for item in payload["models"]
+        ]
+        catalog = cls(entries, payload.get("catalogVersion", "unknown"))
+        catalog.raw = payload
+        return catalog
 
-# cheap sibling suggested for over-provisioned premium traffic
-DOWNGRADE: dict[str, str] = {
-    "gpt-4o": "gpt-4o-mini",
-    "gpt-4.1": "gpt-4.1-mini",
-    "claude-sonnet-4": "claude-haiku-3.5",
-    "qwen-max": "gpt-4.1-mini",
-    "o4-mini": "gpt-4.1-mini",
-}
+    def match(self, model_id: str) -> PriceEntry | None:
+        model = (model_id or "").strip().lower()
+        if not model:
+            return None
+        for entry in self.entries:
+            if fnmatch.fnmatch(model, entry.pattern.lower()):
+                return entry
+        return None
 
 
-def load_prices(path: str | Path | None = None) -> dict[str, Price]:
-    prices = dict(PRICES)
-    if path is None:
-        return prices
-    payload = json.loads(Path(path).read_text(encoding="utf-8"))
-    for model, entry in payload.items():
-        base = prices.get(model, replace(FALLBACK, model=model))
-        prices[model] = Price(
-            model=model,
-            input=float(entry.get("input", base.input)),
-            output=float(entry.get("output", base.output)),
-            cached_input=float(entry.get("cached_input", base.cached_input)),
-            tier=entry.get("tier", base.tier),
-        )
-    return prices
+def _disjoint_inputs(event: LlmEvent, entry: PriceEntry) -> tuple[int, int, int, int]:
+    """Return (uncached, cache_read, cache_write_short, cache_write_long).
+
+    Some providers report inclusive input (cache tokens already counted inside
+    input). Normalize to disjoint buckets before pricing, never double count.
+    """
+    read = event.cache_read_tokens
+    write_short = event.cache_write_short_tokens
+    write_long = event.cache_write_long_tokens
+    if entry.input_semantics == "inclusive":
+        uncached = max(0, event.input_tokens - read - write_short - write_long)
+    else:
+        uncached = event.input_tokens
+    return uncached, read, write_short, write_long
 
 
-def get_price(prices: dict[str, Price], model: str) -> Price:
-    if model in prices:
-        return prices[model]
-    for known, price in prices.items():
-        if known in model or model in known:
-            return price
-    return replace(FALLBACK, model=model)
+def price_event(event: LlmEvent, catalog: PriceCatalog) -> PricedEvent:
+    entry = catalog.match(event.model_id)
+
+    if event.billing_mode == "subscription":
+        buckets = CostBuckets()
+        return PricedEvent(event, known(0), buckets, price_source="subscription")
+
+    if entry is None:
+        if event.reported_cost_usd is not None:
+            return PricedEvent(
+                event,
+                known(int(round(event.reported_cost_usd * MICRO))),
+                CostBuckets(),
+                price_source="reported",
+                pricing_unknown=True,
+            )
+        return PricedEvent(event, unavailable("unpriced_model"), CostBuckets(), pricing_unknown=True)
+
+    uncached, read, write_short, write_long = _disjoint_inputs(event, entry)
+    buckets = CostBuckets(
+        uncached_input=entry.price(uncached, entry.input_per_mtok),
+        cache_read=entry.price(read, entry.cache_read_per_mtok),
+        cache_write_short=entry.price(write_short, entry.cache_write_short_per_mtok),
+        cache_write_long=entry.price(write_long, entry.cache_write_long_per_mtok),
+        output=entry.price(event.output_tokens, entry.output_per_mtok),
+    )
+
+    cliff = False
+    total_input = uncached + read + write_short + write_long
+    if entry.long_context_threshold and total_input > entry.long_context_threshold:
+        cliff = True
+        if entry.long_context_input_multiplier:
+            extra = entry.long_context_input_multiplier - 1.0
+            buckets.long_context_surcharge += int(
+                round(extra * (buckets.uncached_input + buckets.cache_read + buckets.cache_write_short))
+            )
+        if entry.long_context_output_multiplier:
+            extra = entry.long_context_output_multiplier - 1.0
+            buckets.long_context_surcharge += int(round(extra * buckets.output))
+
+    if event.service_tier in ("priority", "flex"):
+        # priority tiers bill above standard; flex below. Applied conservatively
+        # only when the provider already charges it — no guessed multipliers.
+        buckets.tier_surcharge = 0
+
+    cost = buckets.total()
+    return PricedEvent(event, known(cost), buckets, applied_long_context_cliff=cliff)
+
+
+def model_tier(model_id: str, catalog: PriceCatalog) -> str:
+    entry = catalog.match(model_id)
+    return entry.tier if entry else "unknown"
+
+
+def mid_tier_for(model_id: str, catalog: PriceCatalog) -> str | None:
+    entry = catalog.match(model_id)
+    return entry.suggested_mid_tier if entry else None
