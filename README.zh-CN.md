@@ -297,7 +297,7 @@ src/
   data/         公开价格目录
 examples/
   bench-adapter.ts   `fiscalens bench` 的确定性示例适配器
-test/                38 个 node:test 套件
+test/                42 个 node:test 用例
 docs/assets/         标志、流程图与报告示意图
 ```
 
@@ -317,7 +317,7 @@ docs/assets/         标志、流程图与报告示意图
 ## 开发
 
 ```bash
-npm test            # 38 个 node:test 用例，无需安装依赖
+npm test            # 42 个 node:test 用例，无需安装依赖
 npm run typecheck   # tsc --noEmit（需先 npm install 安装开发依赖）
 npm run demo        # 端到端合成流水线
 ```

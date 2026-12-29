@@ -11,7 +11,7 @@
 //
 // Everything except a bench adapter command runs locally with zero LLM calls.
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { benchToDict, runBench } from "./bench.ts";
 import { checkCode } from "./check.ts";
@@ -65,6 +65,18 @@ function parseArgs(argv: string[]): Args {
             if (part) values.push(part);
           }
           j += 1;
+        }
+        // `audit --traces f .` — a trailing directory is the project path, not a trace file
+        if (positionals.length === 0 && values.length > 1) {
+          const candidate = values[values.length - 1];
+          try {
+            if (statSync(candidate).isDirectory()) {
+              values.pop();
+              positionals.push(candidate);
+            }
+          } catch {
+            // not an existing path: keep it as a trace value so the loader reports it
+          }
         }
         multi[key] = values;
         i = j - 1;
@@ -660,4 +672,10 @@ function main(argv: string[]): number {
   }
 }
 
-process.exitCode = main(process.argv.slice(2));
+try {
+  process.exitCode = main(process.argv.slice(2));
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`fiscalens: ${message}`);
+  process.exitCode = 2;
+}

@@ -6,7 +6,8 @@
 // pipeline (audit → replay → bench → report) runs offline with no credentials.
 
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { PriceCatalog } from "./pricing.ts";
 import { priceEvent } from "./pricing.ts";
 import type { LlmEvent } from "./types.ts";
@@ -392,6 +393,17 @@ const CASES: BenchCase[] = [
   },
 ];
 
+const EXAMPLE_ADAPTER = resolve(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "examples",
+  "bench-adapter.ts",
+);
+
+function adapterCommand(variant: string): string {
+  return `"${process.execPath}" "${EXAMPLE_ADAPTER}" --variant ${variant}`;
+}
+
 export function writeFixtures(root: string, catalog: PriceCatalog): Record<string, string> {
   mkdirSync(root, { recursive: true });
   const traces = join(root, "traces.jsonl");
@@ -419,7 +431,7 @@ export function writeFixtures(root: string, catalog: PriceCatalog): Record<strin
           name: "baseline",
           description: "Flagship model, full JSON contract",
           adapter: "command",
-          command: "node examples/bench-adapter.ts --variant baseline",
+          command: adapterCommand("baseline"),
           model: "gpt-5.4",
         },
         candidates: [
@@ -427,14 +439,14 @@ export function writeFixtures(root: string, catalog: PriceCatalog): Record<strin
             name: "mid-tier (recommended)",
             description: "gpt-5.4-mini with the same output contract",
             adapter: "command",
-            command: "node examples/bench-adapter.ts --variant mid",
+            command: adapterCommand("mid"),
             model: "gpt-5.4-mini",
           },
           {
             name: "nano (rejected)",
             description: "gpt-5.4-nano, drops refund identifiers",
             adapter: "command",
-            command: "node examples/bench-adapter.ts --variant nano",
+            command: adapterCommand("nano"),
             model: "gpt-5.4-nano",
           },
         ],

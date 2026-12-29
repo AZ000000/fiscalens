@@ -116,16 +116,22 @@ function get(record: Row, field: string): unknown {
   return null;
 }
 
+function parseNumeric(value: unknown): number {
+  if (typeof value === "number") return value;
+  const text = String(value).trim().replace(/[,\s_]/g, "");
+  return text === "" ? Number.NaN : Number(text);
+}
+
 function toInt(value: unknown): number {
   if (isMissing(value)) return 0;
-  const number = typeof value === "number" ? value : Number(value);
+  const number = parseNumeric(value);
   if (!Number.isFinite(number)) return 0;
   return Math.trunc(number);
 }
 
 function toFloat(value: unknown): number | null {
   if (isMissing(value)) return null;
-  const number = typeof value === "number" ? value : Number(value);
+  const number = parseNumeric(value);
   if (!Number.isFinite(number)) return null;
   return number;
 }

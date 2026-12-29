@@ -211,9 +211,13 @@ class StatusBook {
   benchVerdict(finding: Finding): string | null {
     for (const bench of this.bench_results) {
       if (bench.feature && bench.feature !== finding.feature_key) continue;
-      for (const verdict of bench.verdicts) {
-        return verdict.verdict;
-      }
+      const improved = bench.verdicts.find((v) => v.verdict === "IMPROVED");
+      if (improved) return improved.verdict;
+      const blocked = bench.verdicts.find(
+        (v) => v.verdict === "REGRESSED" || v.verdict === "INCOMPLETE",
+      );
+      if (blocked) return blocked.verdict;
+      if (bench.verdicts.length > 0) return bench.verdicts[0].verdict;
     }
     return null;
   }

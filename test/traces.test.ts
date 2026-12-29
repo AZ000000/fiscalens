@@ -93,3 +93,20 @@ test("parse timestamp accepts iso, epoch and nanos", () => {
   assert.equal(parseTimestamp(iso * 1_000_000), iso); // epoch nanoseconds
   assert.equal(parseTimestamp("2026-12-01 00:00:00"), iso);
 });
+
+test("quoted csv numbers with thousands separators keep their value", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fiscalens-"));
+  const path = join(dir, "thousands.csv");
+  writeFileSync(
+    path,
+    "timestamp,model,prompt_tokens,completion_tokens,feature\n" +
+      '"2026-12-01T10:00:00Z","claude-sonnet-4-5","1,200","300","support, billing"\n',
+    "utf8",
+  );
+  const traceSet = loadTraces(path);
+  assert.equal(traceSet.events.length, 1);
+  const event = traceSet.events[0];
+  assert.equal(event.input_tokens, 1200);
+  assert.equal(event.output_tokens, 300);
+  assert.equal(featureKey(event), "support, billing");
+});

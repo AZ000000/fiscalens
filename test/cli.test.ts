@@ -94,3 +94,20 @@ test("missing traces returns usage error", () => {
   const { status } = runCli(["audit", dir]);
   assert.equal(status, 2);
 });
+
+test("missing trace file reports a clean error without a stack trace", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fiscalens-"));
+  const { status, stderr } = runCli(["audit", dir, "--traces", join(dir, "nope.jsonl")]);
+  assert.equal(status, 2);
+  assert.match(stderr, /fiscalens: ENOENT/);
+  assert.ok(!stderr.includes("at readFileSync"));
+});
+
+test("project path may appear after --traces", () => {
+  const dir = mkdtempSync(join(tmpdir(), "fiscalens-"));
+  const traces = writeTraces(dir);
+  const { status, stdout } = runCli(["audit", "--traces", traces, dir, "--format", "json"]);
+  assert.equal(status, 0);
+  const payload = JSON.parse(stdout) as { ledger: { overall: { calls: number } } };
+  assert.equal(payload.ledger.overall.calls, 30);
+});

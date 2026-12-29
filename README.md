@@ -327,7 +327,7 @@ src/
   data/         public price catalog
 examples/
   bench-adapter.ts   deterministic stand-in adapter for `fiscalens bench`
-test/                38 node:test suites
+test/                42 node:test cases
 docs/assets/         logo, workflow and report illustrations
 ```
 
@@ -354,7 +354,7 @@ docs/assets/         logo, workflow and report illustrations
 ## Development
 
 ```bash
-npm test            # 38 node:test cases, no install required
+npm test            # 42 node:test cases, no install required
 npm run typecheck   # tsc --noEmit (after npm install for dev dependencies)
 npm run demo        # end-to-end synthetic pipeline
 ```
