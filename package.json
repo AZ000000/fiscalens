@@ -1,0 +1,27 @@
+{
+  "name": "fiscalens",
+  "version": "0.1.0",
+  "description": "Find LLM cost waste. Prove the savings. Keep answer quality.",
+  "type": "module",
+  "bin": {
+    "fiscalens": "./src/cli.ts"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "demo": "node src/cli.ts demo",
+    "audit": "node src/cli.ts audit .",
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit"
+  },
+  "files": [
+    "src",
+    "examples"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  },
+  "license": "Apache-2.0"
+}
